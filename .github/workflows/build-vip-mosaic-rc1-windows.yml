@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VIP_SOURCE: f153a50d8d8ba5cf67ae8bda5000ad042df0e93d
+  VIP_SOURCE: 8f409e2e0e446e93a77c53af7becb1839392bbd9
 
 jobs:
   compile:
@@ -89,6 +89,8 @@ jobs:
               npm ci --include=optional --ignore-scripts --no-audit --no-fund
               Write-Output 'VIP_RC1 phase=optional_x64'
               node -e "if(process.platform!=='win32'||process.arch!=='x64') process.exit(2); require.resolve('@esbuild/win32-x64/package.json'); require.resolve('@img/sharp-win32-x64/package')"
+              Write-Output 'VIP_RC1 phase=manifest_regression'
+              ./test/vip-rc1-dependency-manifest.test.ps1 $env:VIP_DEPENDENCIES $env:VIP_DEPENDENCIES_SHA
               ./scripts/build-vip-mosaic-rc1.ps1 compile $work $env:VIP_DEPENDENCIES $env:VIP_DEPENDENCIES_SHA https://vip.monitoria.cam
               $env:MONITORIA_VIP_TEST_FFMPEG = Join-Path $work 'payload/tools/ffmpeg.exe'
               $env:MONITORIA_VIP_TEST_FFPROBE = Join-Path $work 'payload/tools/ffprobe.exe'
@@ -96,6 +98,9 @@ jobs:
               node --import tsx --test test/agent-vip-mosaic-evidence.test.ts test/vip-mosaic-fixed-capture.test.ts test/vip-mosaic-verified-capture.test.ts
             } *> $log
           } catch {
+            $failure = $_
+            $failure | Format-List * -Force | Out-String -Width 240 | Out-File -LiteralPath $log -Append -Encoding utf8
+            $failure.Exception.ToString() | Out-File -LiteralPath $log -Append -Encoding utf8
             $exit = if ($_.Exception.PSObject.Properties['ExitCode']) { [int]$_.Exception.ExitCode } else { 1 }
             $diagnostic = Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue
             $lastPhase = [regex]::Matches([string]$diagnostic, '(?m)^VIP_RC1 phase=([a-z0-9_]+)\r?$') | Select-Object -Last 1
