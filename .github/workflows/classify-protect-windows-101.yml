@@ -1,3 +1,4 @@
+<stdin>:17: SyntaxWarning: invalid escape sequence '\s'
 name: Read protected Protect 1.0.1 QA classification
 on:
   push:
@@ -20,8 +21,8 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$PROTECT_QA_ARTIFACT_KEY"
-          archive=15277431863
-          digest=47fcc0df159b072c89fdb0a387581430d3974cfa4c8f2fea754a17c610fe03c8
+          archive=15277306671
+          digest=51fbbbab2347962b2277b3ab480d71a74869740dd8602e3da141b455adca30de
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$archive/zip" > "$work/qa.zip"
@@ -43,9 +44,23 @@ jobs:
               'Locally administered address', 'Protect fixture failed', 'Unexpected prompt in batch fixture',
               'Unable to find type', 'An empty pipe element is not allowed', 'Upgrade refused',
               'Cannot find path', 'Error in script', 'Error in macro', 'Invalid command',
+              'Legacy inventory migration failed', 'Duplicate was not rejected', 'Independent terminal states failed',
+              'Removal failed', 'Batch evidence failed', 'Batch enrollment did not preserve', 'Pilot import did not preserve',
+              'Removed legacy device was restored', 'Editing the commercial inventory discarded imported history',
+              'Protect state tests passed', 'Protect inventory and independent-state tests passed',
+              'Protect batch enrollment and router-failure fixtures passed', 'Router loss must not modify',
+              'The confirmed batch did not preserve', 'rede autorizada', 'Conexão inválida', 'no_stable_devices',
+              'Não foi possível confirmar a rede', 'NotSpecified', 'NamedParameterNotFound', 'The term',
+              'Cannot bind argument', 'Cannot index into a null array', 'Cannot convert', 'Cannot overwrite variable',
+              'op_Addition', 'The property', 'MethodInvocationException', 'A hash table can only be added',
+              'Assert-Equal', 'Independent terminal states', 'Não foi possível verificar a rede',
+              'The process cannot access the file', 'Access to the path', 'Each dictionary entry must contain a key',
+              'was not accepted', 'A device that never disappeared was accepted', 'Automação',
           ]
           print('Classification:', ', '.join(x for x in static if x.lower() in log.lower()))
           for script, line in sorted(set(re.findall(r'(?i)\b([A-Za-z0-9_-]+\.(?:ps1|nsi))[: ]+(?: line\s+)?(\d+)\b',log))):
               if script in ['Setup.nsi','Protect.ps1','PilotUI.ps1','Prompts.ps1','State.ps1','Inventory.ps1','Test-Batch.ps1','Test-State.ps1','Test-Inventory.ps1','Test-WindowsCommercialPairing.ps1','Commercial.ps1']:
                   print('Source location:',script,line)
+          for phrase in re.findall(r'FullyQualifiedErrorId\s*:\s*([A-Za-z0-9_,.]+)',log):
+              print('Error ID:',phrase)
           PY
