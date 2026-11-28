@@ -1,0 +1,72 @@
+name: Publish approved MonitorIA Protect 1.0.1
+
+on:
+  push:
+    branches: [ci/protect-windows-100]
+    paths: [build-requests/protect-101-publish-approved.txt]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: protect-101-approved-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'BigCorps/MonitorIA-Downloads' && github.actor == 'BigCorps'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: BigCorps/MonitorIA-Downloads
+      RELEASE_ID: '461821932'
+      RELEASE_TAG: protect-windows-1.0.1-homologacao
+      RELEASE_COMMIT: 6d86447211e07baadd2f5a6fafb8a51b3b5aa98c
+      RECOVERY_RUN: '46183226985'
+      RECOVERY_COMMIT: 2a5a7d3b16ef092ea658dcfd81ca62f219cda2bf
+      FILE_NAME: MonitorIA-Protect-1.0.1-Setup.exe
+      FILE_SHA: 7a7fb28e87cc28fd72326ab0fb58937ec4b198827853d874049b5a17a2ec24ed
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+
+      - name: Verify the approved run and the draft bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fxq "publish-approved $RELEASE_ID $FILE_SHA" build-requests/protect-101-publish-approved.txt
+          gh api "repos/$GH_REPO/actions/runs/$RECOVERY_RUN" | jq -e --arg head "$RECOVERY_COMMIT" '
+            .conclusion == "success" and .head_sha == $head
+            and .path == ".github/workflows/recover-protect-101-signed.yml"' >/dev/null
+          cd "$(mktemp -d)"
+          gh api "repos/$GH_REPO/releases/$RELEASE_ID" > release.json
+          jq -e --arg tag "$RELEASE_TAG" --arg target "$RELEASE_COMMIT" '
+            (.draft | type == "boolean") and .prerelease == true and .tag_name == $tag and .target_commitish == $target' release.json >/dev/null
+          file_id="$(jq -er --arg name "$FILE_NAME" --arg digest "sha256:$FILE_SHA" '
+            [.assets[] | select(.name == $name and .digest == $digest and .state == "uploaded")] | if length == 1 then .[0].id else error("installer mismatch") end' release.json)"
+          manifest_id="$(jq -er '
+            [.assets[] | select(.name == "SHA256SUMS.txt" and .state == "uploaded")] | if length == 1 then .[0].id else error("manifest mismatch") end' release.json)"
+          gh api "repos/$GH_REPO/releases/assets/$file_id" -H 'Accept: application/octet-stream' > "$FILE_NAME"
+          gh api "repos/$GH_REPO/releases/assets/$manifest_id" -H 'Accept: application/octet-stream' > SHA256SUMS.txt
+          tr -d '\r' < SHA256SUMS.txt | grep -Fxq "$FILE_SHA  $FILE_NAME"
+          printf '%s  %s\n' "$FILE_SHA" "$FILE_NAME" | sha256sum --check
+          printf 'PROTECT_DRAFT=%s\nFILE_ID=%s\n' "$(jq -r '.draft' release.json)" "$file_id" >> "$GITHUB_ENV"
+
+      - name: Publish the exact draft as a prerelease and verify the anonymous download
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$PROTECT_DRAFT" == true ]]; then
+            gh api --method PATCH "repos/$GH_REPO/releases/$RELEASE_ID" -F draft=false -F prerelease=true               -f tag_name="$RELEASE_TAG" -f make_latest=false -f name='MonitorIA Protect 1.0.1 — homologação'               -f body='Instalador Windows assinado para homologação. A contratação na MonitorIA permanece restrita às contas autorizadas.' >/dev/null
+          fi
+          gh api "repos/$GH_REPO/releases/$RELEASE_ID" | jq -e --arg digest "sha256:$FILE_SHA" --argjson asset "$FILE_ID" '
+            .draft == false and .prerelease == true and any(.assets[]; .id == $asset and .digest == $digest)' >/dev/null
+          cd "$(mktemp -d)"
+          link="https://github.com/$GH_REPO/releases/download/$RELEASE_TAG/$FILE_NAME"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 4 --retry-all-errors --max-time 40 --output "$FILE_NAME" "$link"
+          printf '%s  %s\n' "$FILE_SHA" "$FILE_NAME" | sha256sum --check
+          printf '%s\n' "$link"
