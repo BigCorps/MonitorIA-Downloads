@@ -1,0 +1,51 @@
+name: Read protected Protect 1.0.1 QA classification
+on:
+  push:
+    branches: [ci/protect-windows-100]
+    paths: ['.github/workflows/classify-protect-windows-101.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  classify:
+    if: github.repository == 'BigCorps/MonitorIA-Downloads'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Classify the existing encrypted QA failure
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROTECT_QA_ARTIFACT_KEY: ${{ secrets.PROTECT_QA_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$PROTECT_QA_ARTIFACT_KEY"
+          archive=15277431863
+          digest=47fcc0df159b072c89fdb0a387581430d3974cfa4c8f2fea754a17c610fe03c8
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$archive/zip" > "$work/qa.zip"
+          printf '%s  %s\n' "$digest" "$work/qa.zip" | sha256sum --check --status
+          unzip -p "$work/qa.zip" protect-1.0.1-diagnostics.log.enc | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:PROTECT_QA_ARTIFACT_KEY > "$work/qa.log"
+          python3 - "$work/qa.log" <<'PY'
+          import sys, re
+          from pathlib import Path
+          raw = Path(sys.argv[1]).read_bytes()
+          log = raw.decode('utf-16-le' if raw[:2] == b'\xff\xfe' else 'utf-8', errors='replace').replace('\x00','')
+          static = [
+              'Compilation failed', 'NativeCommandError', 'Previous commercial installation failed',
+              'The 1.0.0 upgrade did not preserve the commercial inventory and history',
+              'Installed script differs from source', 'The installed commercial UI did not initialize',
+              'Test-State.ps1', 'Test-Inventory.ps1', 'Test-Batch.ps1', 'The specified path is invalid',
+              'The value is not valid', 'Unexpected token', 'MissingEndCurlyBrace', 'PropertyNotFoundException',
+              'ParameterBindingException', 'CommandNotFoundException', 'InvalidOperationException',
+              'RuntimeException', 'ParserError', 'Missing expression', 'Test-WindowsCommercialPairing.ps1',
+              'Locally administered address', 'Protect fixture failed', 'Unexpected prompt in batch fixture',
+              'Unable to find type', 'An empty pipe element is not allowed', 'Upgrade refused',
+              'Cannot find path', 'Error in script', 'Error in macro', 'Invalid command',
+          ]
+          print('Classification:', ', '.join(x for x in static if x.lower() in log.lower()))
+          for script, line in sorted(set(re.findall(r'(?i)\b([A-Za-z0-9_-]+\.(?:ps1|nsi))[: ]+(?: line\s+)?(\d+)\b',log))):
+              if script in ['Setup.nsi','Protect.ps1','PilotUI.ps1','Prompts.ps1','State.ps1','Inventory.ps1','Test-Batch.ps1','Test-State.ps1','Test-Inventory.ps1','Test-WindowsCommercialPairing.ps1','Commercial.ps1']:
+                  print('Source location:',script,line)
+          PY
