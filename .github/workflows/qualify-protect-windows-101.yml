@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MONITORIA_SOURCE_SHA: 625dab074b7fd5e29019b4258d6284b88253959f
+  MONITORIA_SOURCE_SHA: 4bde163c56260e38a5637cdd3f62a07c80f3035a
   PROTECT_API: https://monitoria.cam/api/protect/installation
 
 jobs:
@@ -67,14 +67,22 @@ jobs:
           choco install nsis -y --no-progress
           if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed.' }
           $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          $stage = 'compile'
           try {
             & $compiler /V2 "/DOUTPUT=$env:PROTECT_CANDIDATE" "/DPROTECT_COMMERCIAL_API=$env:PROTECT_API" protect/pilot/Setup.nsi *> $log
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $env:PROTECT_CANDIDATE)) { throw 'Compilation failed.' }
+            $stage = 'installed qualification'
             & ./protect/pilot/qa/Test-WindowsCommercialPairing.ps1 -Setup $env:PROTECT_CANDIDATE -ExpectedApi $env:PROTECT_API -PreviousCommercialSetup $env:PROTECT_PREVIOUS *>> $log
           } catch {
             $_ | Out-String | Add-Content -LiteralPath $log
             $_.ScriptStackTrace | Add-Content -LiteralPath $log
-            throw 'Protect qualification failed. Refer to the encrypted diagnostics.'
+            $exception = $_.Exception.GetBaseException().GetType().Name
+            Write-Host "QA stage: $stage. Exception type: $exception."
+            $allowed = @('Protect.ps1','PilotUI.ps1','Prompts.ps1','Inventory.ps1','State.ps1','Test-WindowsCommercialPairing.ps1','Test-Batch.ps1','Test-State.ps1','Test-Inventory.ps1','Test-Commercial.ps1')
+            foreach ($match in [regex]::Matches([string]$_.ScriptStackTrace, '(?i)\b([A-Za-z0-9_-]+\.ps1): line ([0-9]+)')) {
+              if ($match.Groups[1].Value -in $allowed) { Write-Host ("QA source: " + $match.Groups[1].Value + " line " + $match.Groups[2].Value) }
+            }
+            throw 'Protect qualification failed. Refer to the encrypted diagnostics.' 
           }
           Get-FileHash -LiteralPath $env:PROTECT_CANDIDATE -Algorithm SHA256 | Select-Object -ExpandProperty Hash
 
