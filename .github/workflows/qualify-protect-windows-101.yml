@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MONITORIA_SOURCE_SHA: 01e2dabd90fa6507853fd5ccdafa2a54548070a4
+  MONITORIA_SOURCE_SHA: e0e6eaf89057779684a87e1d286a70e293a3cfe1
   PROTECT_API: https://monitoria.cam/api/protect/installation
 
 jobs:
