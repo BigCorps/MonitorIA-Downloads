@@ -119,13 +119,9 @@ jobs:
           if log.is_file():
               data=log.read_text(errors='replace')
               allowed={'preflight','device_ready','install_debug','install_tests','fixture_generate','fixture_copy','permission-denied','device','remote-support','upgrade-seed','upgrade_reinstall','upgrade-verify','reboot','boot'}
-              for stage in re.findall(r'(?m)^INSTRUMENTATION_STAGE(?:_FAILURE)?=([a-z_-]+)
-        if: always()
-        run: rm -rf private-src "$RUNNER_TEMP/pdv023-instrumented.log"
-,data):
+              for stage in re.findall(r'(?m)^INSTRUMENTATION_STAGE(?:_FAILURE)?=([a-z_-]+)$',data):
                   if stage in allowed: print('::notice::Instrumentation stage='+stage)
-              codes=set(re.findall(r'\bINSTALL_FAILED_[A-Z_]+\b',data))
-              for code in sorted(codes)[:10]:print('::notice::APK install failure='+code)
+              for code in sorted(set(re.findall(r'\bINSTALL_FAILED_[A-Z_]+\b',data)))[:10]:print('::notice::APK install failure='+code)
               for needle,category in (('device offline','adb_offline'),('no devices/emulators found','adb_missing'),('no space left','disk'),('ffmpeg: command not found','ffmpeg_missing'),('run-as:','fixture_access'),('INSTRUMENTATION_FAILED','instrumentation_failed'),('Process crashed','app_crashed'),('SecurityException','security_exception'),('Permission Denial','permission_denied')):
                   if needle.lower() in data.lower():print('::notice::Instrumentation detail='+category)
           root=pathlib.Path('private-src/android-agent/app/build/reports/instrumented')
@@ -134,10 +130,7 @@ jobs:
               path=root/(name+'.txt')
               if not path.is_file():continue
               data=path.read_text(errors='replace')
-              for counts in re.findall(r'(?m)^\s*(?:OK \(\d+ tests?\)|Tests run: \d+,\s+Failures: \d+)\s*
-        if: always()
-        run: rm -rf private-src "$RUNNER_TEMP/pdv023-instrumented.log"
-,data):print(name+': '+counts.strip())
+              for counts in re.findall(r'(?m)^\s*(?:OK \(\d+ tests?\)|Tests run: \d+,\s+Failures: \d+)\s*$',data):print(name+': '+counts.strip())
               for method,cls,line in re.findall(r'(?ms)^\d+\) ([\w]{1,100})\(cam\.monitoria\.agent\.(\w+)\).*?\(\w+\.kt:(\d+)\)',data):
                   if cls in classes:print(f'::notice::{name}: failed {cls}.{method}, line {line}')
           PY
