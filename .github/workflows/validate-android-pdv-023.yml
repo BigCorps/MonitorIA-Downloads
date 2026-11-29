@@ -1,0 +1,55 @@
+name: Android PDV 0.2.23 — validation only
+on:
+  push:
+    branches: [validate/android-pdv-023]
+    paths: [.github/workflows/validate-android-pdv-023.yml]
+permissions:
+  contents: read
+concurrency:
+  group: monitoria-pdv-023-validation
+  cancel-in-progress: false
+env:
+  MONITORIA_SOURCE_SHA: 464eb80f06ec262361ffcd91f28d87679dccbbfe
+jobs:
+  android:
+    if: github.repository == 'BigCorps/MonitorIA-Downloads' && github.ref == 'refs/heads/validate/android-pdv-023'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout reviewed private source without persisting credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: BigCorps/MonitorIA
+          ref: ${{ env.MONITORIA_SOURCE_SHA }}
+          token: ${{ secrets.MONITORIA_PRIVATE_SOURCE_TOKEN }}
+          path: private-src
+          persist-credentials: false
+          show-progress: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          cmdline-tools-version: '13114758'
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Compile and run native unit tests; no signed or published APK
+        working-directory: private-src/android-agent
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$MONITORIA_SOURCE_SHA"
+          umask 077
+          log="$RUNNER_TEMP/pdv023-private.log"
+          trap 'rm -f "$log"' EXIT
+          for task in :app:assembleDebug :app:assembleRelease :app:lintDebug :app:testDebugUnitTest; do
+            if ! bash gradlew --no-daemon "$task" >"$log" 2>&1; then
+              echo "::error::Private Android validation failed at $task. No release or private logs published."
+              exit 1
+            fi
+            echo "Passed: $task"
+          done
+      - name: Remove private checkout and local build outputs
+        if: always()
+        run: rm -rf private-src
