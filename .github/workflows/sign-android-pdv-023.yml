@@ -36,10 +36,24 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/validate-android-pdv-023.yml?ref=$VALIDATED_WORKFLOW_SHA" --jq .content | base64 -d | grep -Fx "  MONITORIA_SOURCE_SHA: $MONITORIA_SOURCE_SHA"
           existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name==\"$RELEASE_TAG\") | .id")"
           test -z "$existing"
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - name: Verify protected private-source access without exposing credentials
+        env:
+          GH_TOKEN: ${{ secrets.MONITORIA_PRIVATE_SOURCE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::error::Private source token missing in signing environment"; exit 1; }
+          if ! gh api repos/BigCorps/MonitorIA/commits/"$MONITORIA_SOURCE_SHA" --jq .sha > "$RUNNER_TEMP/pdv023-source-sha" 2>/dev/null; then
+            echo "::error::Private source token in signing environment cannot read the validated commit; verify the existing environment credential."
+            exit 1
+          fi
+          test "$(cat "$RUNNER_TEMP/pdv023-source-sha")" = "$MONITORIA_SOURCE_SHA"
+          rm -f "$RUNNER_TEMP/pdv023-source-sha"
+          echo 'Private source access verified'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: BigCorps/MonitorIA
           ref: ${{ env.MONITORIA_SOURCE_SHA }}
