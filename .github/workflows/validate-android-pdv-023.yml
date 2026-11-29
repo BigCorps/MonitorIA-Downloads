@@ -9,7 +9,7 @@ concurrency:
   group: monitoria-pdv-023-validation
   cancel-in-progress: false
 env:
-  MONITORIA_SOURCE_SHA: 13207b5443df3495e5c669905333e4bdbe761128
+  MONITORIA_SOURCE_SHA: 501f783635219c22c8c340cc00b05cdca4b83dd4
 jobs:
   android:
     if: github.repository == 'BigCorps/MonitorIA-Downloads' && github.ref == 'refs/heads/validate/android-pdv-023'
@@ -45,6 +45,22 @@ jobs:
           trap 'rm -f "$log"' EXIT
           for task in :app:assembleDebug :app:assembleRelease :app:lintDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest; do
             if ! bash gradlew --no-daemon "$task" >"$log" 2>&1; then
+              python3 - "$log" <<'PY'
+          import re,sys,pathlib
+          evidence=pathlib.Path(sys.argv[1]).read_text(errors="replace")
+          allowed={"CameraService.kt","RecoverySupervisorService.kt","BootReceiver.kt","BootState.kt","MainActivity.kt","EventWindow.kt","ProcessRecoveryPolicy.kt","ProcessRecoveryPolicyTest.kt"}
+          for row in evidence.splitlines():
+              if not row.lstrip().startswith(("e:","error:")):continue
+              match=re.search(r"([A-Za-z0-9_]+\.kt):(\d+):(\d+)",row)
+              if match is None:match=re.search(r"([A-Za-z0-9_]+\.kt):\s*\((\d+),\s*(\d+)\)",row)
+              if match:
+                  name=match[1] if match[1] in allowed else "other-kotlin"
+                  kind=next((label for word,label in (("unresolved reference","unresolved"),("type mismatch","type"),("expecting","syntax"),("cannot infer","inference"),("overload resolution","overload"),("only safe","nullable"),("smart cast","smart-cast"),("must be initialized","initialization")) if word in row.lower()),"other")
+                  print(f"::notice::Kotlin {name} line={match[2]} col={match[3]} category={kind}")
+          categories=(("could not resolve","dependency_resolution"),("could not download","dependency_download"),("sdk location not found","sdk_location"),("license for package","sdk_license"),("java heap space","heap"),("daemon disappeared","daemon"),("compilation error","compilation"),("lint found","lint"),("there were failing tests","unit_tests"),("permission denied","permission"),("no space left","disk"))
+          for needle,category in categories:
+              if needle in evidence.lower():print("::notice::Android failure category="+category)
+          PY
               echo "::error::Private Android validation failed at $task. No release or private logs published."
               exit 1
             fi
