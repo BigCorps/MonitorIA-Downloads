@@ -9,7 +9,7 @@ concurrency:
   group: monitoria-pdv-024-validation
   cancel-in-progress: false
 env:
-  MONITORIA_SOURCE_SHA: bd45413ec6e1a257fb48400a56a4fa9b606c2714
+  MONITORIA_SOURCE_SHA: 3f0aef2f3bf5d802db079bc1bb838dbe4cb86fa1
 jobs:
   android:
     if: github.repository == 'BigCorps/MonitorIA-Downloads' && github.ref == 'refs/heads/validate/android-pdv-024'
