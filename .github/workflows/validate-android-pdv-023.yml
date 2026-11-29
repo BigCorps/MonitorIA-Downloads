@@ -9,7 +9,7 @@ concurrency:
   group: monitoria-pdv-023-validation
   cancel-in-progress: false
 env:
-  MONITORIA_SOURCE_SHA: 54c021a5c1a516e6554d02d28d56bdc8a972914e
+  MONITORIA_SOURCE_SHA: b084f31ca53d8e1b84dd6d2486d4a87b05e56599
 jobs:
   android:
     if: github.repository == 'BigCorps/MonitorIA-Downloads' && github.ref == 'refs/heads/validate/android-pdv-023'
@@ -88,6 +88,15 @@ jobs:
               exit 1
           fi
           echo 'Passed: PDV native validation'
+      - name: Verify test APK outputs and synthetic media prerequisites before emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          bash private-src/android-agent/tools/instrumented.sh --preflight-only
       - name: Reserve emulator disk and enable KVM
         run: |
           test "$GITHUB_ACTIONS" = true
@@ -119,6 +128,8 @@ jobs:
           if log.is_file():
               data=log.read_text(errors='replace')
               allowed={'preflight','device_ready','install_debug','install_tests','fixture_generate','fixture_copy','permission-denied','device','remote-support','upgrade-seed','upgrade_reinstall','upgrade-verify','reboot','boot'}
+              for item in re.findall(r'(?m)^INSTRUMENTATION_PREFLIGHT=(debug_candidates_\d+|tests_candidates_\d+|ffmpeg_missing|ffmpeg_available)$',data):
+                  print('::notice::Instrumentation preflight='+item)
               for stage in re.findall(r'(?m)^INSTRUMENTATION_STAGE(?:_FAILURE)?=([a-z_-]+)$',data):
                   if stage in allowed: print('::notice::Instrumentation stage='+stage)
               for code in sorted(set(re.findall(r'\bINSTALL_FAILED_[A-Z_]+\b',data)))[:10]:print('::notice::APK install failure='+code)
