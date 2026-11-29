@@ -90,7 +90,7 @@ jobs:
               Write-Output 'VIP_RC1 phase=optional_x64'
               node -e "if(process.platform!=='win32'||process.arch!=='x64') process.exit(2); require.resolve('@esbuild/win32-x64/package.json'); require.resolve('@img/sharp-win32-x64/package')"
               Write-Output 'VIP_RC1 phase=manifest_regression'
-              ./test/vip-rc2-dependency-manifest.test.ps1 $env:VIP_DEPENDENCIES $env:VIP_DEPENDENCIES_SHA
+              ./test/vip-rc1-dependency-manifest.test.ps1 $env:VIP_DEPENDENCIES $env:VIP_DEPENDENCIES_SHA
               ./scripts/build-vip-mosaic-rc1.ps1 compile $work $env:VIP_DEPENDENCIES $env:VIP_DEPENDENCIES_SHA https://vip.monitoria.cam
               $env:MONITORIA_VIP_TEST_FFMPEG = Join-Path $work 'payload/tools/ffmpeg.exe'
               $env:MONITORIA_VIP_TEST_FFPROBE = Join-Path $work 'payload/tools/ffprobe.exe'
