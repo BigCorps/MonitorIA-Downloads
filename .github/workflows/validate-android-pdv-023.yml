@@ -43,8 +43,21 @@ jobs:
           umask 077
           log="$RUNNER_TEMP/pdv023-private.log"
           trap 'rm -f "$log"' EXIT
-          for task in :app:assembleDebug :app:assembleRelease :app:lintDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest; do
-            if ! bash gradlew --no-daemon "$task" >"$log" 2>&1; then
+          # Probe only official, public repositories; no private source or credentials in output.
+          for entry in \
+            'google|https://dl.google.com/dl/android/maven2/com/android/tools/build/gradle/8.13.2/gradle-8.13.2.pom' \
+            'media3|https://dl.google.com/dl/android/maven2/androidx/media3/media3-exoplayer/1.11.1/media3-exoplayer-1.11.1.pom' \
+            'central|https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin/2.2.0/kotlin-gradle-plugin-2.2.0.pom' \
+            'plugin_portal|https://plugins.gradle.org/m2/org/jetbrains/kotlin/android/org.jetbrains.kotlin.android.gradle.plugin/2.2.0/org.jetbrains.kotlin.android.gradle.plugin-2.2.0.pom'; do
+            label="${entry%%|*}"
+            url="${entry#*|}"
+            code="$(curl --silent --location --connect-timeout 10 --max-time 30 --output /dev/null --write-out '%{http_code}' "$url" || true)"
+            printf 'Repository probe %s: HTTP %s\n' "$label" "${code:-000}"
+          done
+          # Same order and explicit channel as the successful code24 pipeline.
+          # Resolve the shared graph once instead of separate Gradle invocations.
+          task='PDV native validation'
+          if ! bash gradlew --no-daemon -PmonitoriaAndroidChannel=pdv --console=plain --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest >"$log" 2>&1; then
               python3 - "$log" <<'PY'
           import re,sys,pathlib
           evidence=pathlib.Path(sys.argv[1]).read_text(errors="replace")
@@ -57,15 +70,24 @@ jobs:
                   name=match[1] if match[1] in allowed else "other-kotlin"
                   kind=next((label for word,label in (("unresolved reference","unresolved"),("type mismatch","type"),("expecting","syntax"),("cannot infer","inference"),("overload resolution","overload"),("only safe","nullable"),("smart cast","smart-cast"),("must be initialized","initialization")) if word in row.lower()),"other")
                   print(f"::notice::Kotlin {name} line={match[2]} col={match[3]} category={kind}")
+          # Print only coordinates of publicly distributed libraries from a fixed allowlist.
+          groups=("com.android.tools.build","com.android.application","org.jetbrains.kotlin","org.jetbrains.kotlin.android","androidx.media3","androidx.annotation","androidx.test","androidx.concurrent","androidx.lifecycle","androidx.exifinterface","org.bouncycastle","com.squareup.okhttp3","com.squareup.okio","org.json","junit","org.hamcrest")
+          coordinates=set()
+          for line in evidence.splitlines():
+              if not any(word in line.lower() for word in ("could not resolve","could not find","could not get resource","could not download","failed to transform","no matching variant")):continue
+              for group,artifact,version in re.findall(r"([a-zA-Z0-9_.-]+):([a-zA-Z0-9_.-]+):([0-9][a-zA-Z0-9_.+-]*)",line):
+                  if group in groups:coordinates.add(group+":"+artifact+":"+version.rstrip("."))
+          for value in sorted(coordinates)[:25]:print("::notice::Public dependency="+value)
+          for needle,category in (("unknownhostexception","dns"),("unknown host","dns"),("connect timed out","connect_timeout"),("read timed out","read_timeout"),("pkix path building failed","tls_certificate"),("sslhandshakeexception","tls_handshake"),("status code 403","http_403"),("status code 429","http_429"),("status code 502","http_502"),("status code 503","http_503"),("status code 504","http_504"),("no matching variant","variant_mismatch"),("dependency lock","dependency_lock"),("could not find","artifact_not_found")):
+              if needle in evidence.lower():print("::notice::Dependency detail="+category)
           categories=(("could not resolve","dependency_resolution"),("could not download","dependency_download"),("sdk location not found","sdk_location"),("license for package","sdk_license"),("java heap space","heap"),("daemon disappeared","daemon"),("compilation error","compilation"),("lint found","lint"),("there were failing tests","unit_tests"),("permission denied","permission"),("no space left","disk"))
           for needle,category in categories:
               if needle in evidence.lower():print("::notice::Android failure category="+category)
           PY
               echo "::error::Private Android validation failed at $task. No release or private logs published."
               exit 1
-            fi
-            echo "Passed: $task"
-          done
+          fi
+          echo 'Passed: PDV native validation'
       - name: Reserve emulator disk and enable KVM
         run: |
           test "$GITHUB_ACTIONS" = true
