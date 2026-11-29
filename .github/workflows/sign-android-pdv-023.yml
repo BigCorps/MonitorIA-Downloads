@@ -136,12 +136,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/pdv023-final"
+          # apksigner / adb incremental installation may leave an .idsig sidecar.
+          # Stage only the verified APK and report, not arbitrary build outputs.
+          stage="$(mktemp -d "$RUNNER_TEMP/pdv023-publish.XXXXXX")"
+          trap 'rm -rf -- "$stage"' EXIT
+          for asset in "$FILENAME" VERIFIED-RELEASE.json; do
+            test -s "$RUNNER_TEMP/pdv023-final/$asset" || { echo "::error::Missing verified release asset: $asset"; exit 1; }
+            cp "$RUNNER_TEMP/pdv023-final/$asset" "$stage/$asset"
+          done
+          cd "$stage"
+          digest="$(sha256sum "$FILENAME" | cut -d' ' -f1)"
+          jq -e --arg sha "$MONITORIA_SOURCE_SHA" --arg digest "$digest" '.sourceCommit==$sha and .sha256==$digest and .versionCode==25 and .versionName=="0.2.23-private" and .package=="cam.monitoria.agent.privatepilot"' VERIFIED-RELEASE.json >/dev/null || { echo "::error::Verified APK identity mismatch"; exit 1; }
           sha256sum "$FILENAME" VERIFIED-RELEASE.json > SHA256SUMS.txt
-          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 3
+          sha256sum -c SHA256SUMS.txt
+          echo 'Verified three explicitly staged release assets'
           gh release create "$RELEASE_TAG" "$FILENAME" VERIFIED-RELEASE.json SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "MonitorIA Android PDV — 0.2.23 (piloto)" --notes "APK assinado code25. Fonte privada fixada. Testes sintéticos e atualização code24 para code25 aprovados. Homologação física SK-210 e backend de recuperação pendentes. Não desinstalar o APK anterior."
           record="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name==\"$RELEASE_TAG\")")"
-          jq -e '.draft==true and .prerelease==true and (.assets|length)==3' <<< "$record" >/dev/null
+          jq -e '.draft==true and .prerelease==true and (.assets|length)==3' <<< "$record" >/dev/null || { echo "::error::Draft metadata or asset count mismatch; inspect existing draft before retry"; exit 1; }
           for asset in "$FILENAME" VERIFIED-RELEASE.json SHA256SUMS.txt; do
             digest="$(sha256sum "$asset" | cut -d' ' -f1)"
             jq -e --arg asset "$asset" --arg digest "sha256:$digest" 'any(.assets[]; .name==$asset and .digest==$digest and .state=="uploaded")' <<< "$record" >/dev/null
