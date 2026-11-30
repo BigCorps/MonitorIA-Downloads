@@ -1,0 +1,36 @@
+diff --git a/.github/workflows/validate-android-pdv-024.yml b/.github/workflows/validate-android-pdv-024.yml
+index 278531c..e96b429 100644
+--- a/.github/workflows/validate-android-pdv-024.yml
++++ b/.github/workflows/validate-android-pdv-024.yml
+@@ -9,7 +9,7 @@ concurrency:
+   group: monitoria-pdv-024-validation
+   cancel-in-progress: false
+ env:
+-  MONITORIA_SOURCE_SHA: 3f0aef2f3bf5d802db079bc1bb838dbe4cb86fa1
++  MONITORIA_SOURCE_SHA: e94dc8511704604c7ec75c0a3204a37930a74adf
+ jobs:
+   android:
+     if: github.repository == 'BigCorps/MonitorIA-Downloads' && github.ref == 'refs/heads/validate/android-pdv-024'
+@@ -145,7 +145,7 @@ jobs:
+               for method,cls,line in re.findall(r'(?ms)^\d+\) ([\w]{1,100})\(cam\.monitoria\.agent\.(\w+)\).*?\(\w+\.kt:(\d+)\)',data):
+                   if cls in classes:print(f'::notice::{name}: failed {cls}.{method}, line {line}')
+           PY
+-      - name: Conventional channel compilation and unit regression
++      - name: Conventional channel APK builds, unit regression and lint
+         if: success()
+         working-directory: private-src/android-agent
+         shell: bash
+@@ -154,11 +154,11 @@ jobs:
+           umask 077
+           log="$RUNNER_TEMP/conventional-private.log"
+           trap 'rm -f "$log"' EXIT
+-          if ! bash gradlew --no-daemon -PmonitoriaAndroidChannel=conventional --console=plain :app:compileDebugKotlin :app:testDebugUnitTest :app:lintDebug >"$log" 2>&1; then
++          if ! bash gradlew --no-daemon -PmonitoriaAndroidChannel=conventional --console=plain :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug >"$log" 2>&1; then
+             echo "::error::Conventional regression gate failed. No private logs published."
+             exit 1
+           fi
+-          echo 'Passed: conventional compile, unit and lint'
++          echo 'Passed: conventional debug and release APK builds, unit tests and lint'
+       - name: Remove private checkout and local build outputs
+         if: always()
+         run: rm -rf private-src "$RUNNER_TEMP/pdv024-instrumented.log"
