@@ -21,14 +21,14 @@ function Get-NetIPConfiguration {
   @{NetAdapter=@{Status='Up'}; IPv4Address=@{IPAddress='192.168.1.33'}; IPv4DefaultGateway=@{NextHop='192.168.1.1'}}
 }
 function Invoke-RestMethod([string]$Uri,[string]$Method,[switch]$UseBasicParsing,[int]$MaximumRedirection,[int]$TimeoutSec,$Headers,[string]$ContentType,[string]$Body) {
-  $body = ConvertFrom-Json $Body
-  if ($body.action -eq 'start') {
-    $fixture.requests += $body.request_id
+  $parsed = ConvertFrom-Json $Body
+  if ($parsed.action -eq 'start') {
+    $fixture.requests += $parsed.request_id
     if ($fixture.requests.Count -eq 1) { throw 'fixture response lost' }
     if ($fixture.mode -eq 'cancel') { $fixture.cancel.CancelAfter(500) } else { [ProtectNetwork]::Fail=$true }
-    return @{result='started'; session_id=$body.request_id; duration_seconds=300}
+    return @{result='started'; session_id=$parsed.request_id; duration_seconds=300}
   }
-  $fixture.finish=$body
+  $fixture.finish=$parsed
   return @{result='ended'}
 }
 $app = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'MonitorIAProtectApp')

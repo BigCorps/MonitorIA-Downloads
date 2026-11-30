@@ -21,7 +21,7 @@ jobs:
           token: ${{ secrets.MONITORIA_PRIVATE_SOURCE_TOKEN }}
           path: private-src
           persist-credentials: false
-      - name: Exercise actual demo script with an isolated LAN and HTTP fixture
+      - name: Exercise actual demo script with an isolated LAN and typed HTTP fixture
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
