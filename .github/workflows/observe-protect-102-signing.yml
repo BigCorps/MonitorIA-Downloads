@@ -15,9 +15,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.MONITORIA_PRIVATE_ACTIONS_READ_TOKEN }}
+          SOURCE_READ_TOKEN: ${{ secrets.MONITORIA_PRIVATE_SOURCE_TOKEN }}
           SIGN_REQUEST: 1e8d8be9278aaa926f40863073b3679d4f4dc67a
         run: |
           set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then export GH_TOKEN="$SOURCE_READ_TOKEN"; fi
           test -n "$GH_TOKEN"
           repo=BigCorps/MonitorIA
           for i in {1..12}; do
