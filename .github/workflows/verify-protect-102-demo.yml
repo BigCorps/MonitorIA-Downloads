@@ -30,6 +30,7 @@ jobs:
             & ./tests/protect-102-demo-fixture.ps1 -Source (Join-Path $PWD 'private-src/protect/pilot') *> (Join-Path $env:RUNNER_TEMP 'demo.log')
             Write-Host 'Two devices, lost start response, voluntary cancellation and technical interruption passed.'
           } catch {
+            Get-Content (Join-Path $env:RUNNER_TEMP 'demo.log') | Select-String '^DEMO_CHECK' | ForEach-Object { Write-Host $_.Line }
             Write-Host ("Demo fixture failure type: " + $_.Exception.GetType().Name + " line " + $_.InvocationInfo.ScriptLineNumber)
             throw 'Demo lifecycle qualification failed.'
           }

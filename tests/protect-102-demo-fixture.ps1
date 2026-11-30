@@ -48,9 +48,10 @@ foreach ($mode in @('cancel','technical')) {
   $progress=[hashtable]::Synchronized(@{demo=''})
   $stopped=$false
   try { & "$($app.FullName)/Protect.ps1" -Mode Demo -DeviceId $one.device -Progress $progress -Cancellation $fixture.cancel.Token }
-  catch { $stopped=$true }
+  catch { $stopped=$true; $fixtureError=$_.Exception.GetBaseException().GetType().Name; $fixtureLine=$_.InvocationInfo.ScriptLineNumber; $fixtureFrame=[regex]::Match($_.ScriptStackTrace,'(?i)Protect\.ps1: line \d+').Value }
   $history=@(Get-Content (Join-Path $data.FullName 'demo-history.jsonl') | ForEach-Object { ConvertFrom-Json $_ })
   $expected=if ($mode -eq 'cancel') {'cancelled'} else {'technical_error'}
+  Write-Host "DEMO_CHECK mode=$mode stopped=$stopped error=$fixtureError line=$fixtureLine frame=$fixtureFrame requests=$($fixture.requests.Count) same=$($fixture.requests[0] -eq $fixture.requests[1]) finished=$([bool]$fixture.finish) complete=$($fixture.finish.completed) reason=$($history[-1].reason) visible=$($progress.demoStates.Count) devices=$(@(Read-ProtectDevices $data.FullName).Count)"
   if (-not $stopped -or $fixture.requests.Count -ne 2 -or $fixture.requests[0] -ne $fixture.requests[1] -or $fixture.finish.completed -ne $false -or
      $fixture.finish.session_id -ne $fixture.requests[0] -or $history[-1].reason -ne $expected -or $progress.demoStates.Count -ne 2 -or
      @(Read-ProtectDevices $data.FullName).Count -ne 2) { throw 'Demo runtime fixture failed.' }
