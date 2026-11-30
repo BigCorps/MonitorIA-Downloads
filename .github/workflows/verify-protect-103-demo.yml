@@ -26,6 +26,17 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.ToString() -notlike '5.1.*') { throw 'Native Windows PowerShell 5.1 is required.' }
+          $parseFailed = $false
+          Get-ChildItem 'private-src/protect/pilot' -Recurse -Filter '*.ps1' | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
+            foreach ($parseError in $errors) {
+              $parseFailed = $true
+              Write-Host ("Parser: {0} line {1}, column {2}: {3}" -f $_.Name, $parseError.Extent.StartLineNumber, $parseError.Extent.StartColumnNumber, $parseError.ErrorId)
+            }
+          }
+          if ($parseFailed) { throw 'Windows PowerShell parsing failed.' }
           try {
             & ./tests/protect-103-demo-fixture.ps1 -Source (Join-Path $PWD 'private-src/protect/pilot') *> (Join-Path $env:RUNNER_TEMP 'demo.log')
             Write-Host 'Two devices, lost start response, voluntary cancellation and technical interruption and normal expiry passed.'
