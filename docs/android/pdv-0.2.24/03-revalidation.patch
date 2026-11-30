@@ -1,0 +1,29 @@
+diff --git a/.github/workflows/validate-android-pdv-024.yml b/.github/workflows/validate-android-pdv-024.yml
+index e96b429..da950e5 100644
+--- a/.github/workflows/validate-android-pdv-024.yml
++++ b/.github/workflows/validate-android-pdv-024.yml
+@@ -9,7 +9,7 @@ concurrency:
+   group: monitoria-pdv-024-validation
+   cancel-in-progress: false
+ env:
+-  MONITORIA_SOURCE_SHA: e94dc8511704604c7ec75c0a3204a37930a74adf
++  MONITORIA_SOURCE_SHA: db7ef25c65c4447b9385ddc5eaf97c1225c9fff8
+ jobs:
+   android:
+     if: github.repository == 'BigCorps/MonitorIA-Downloads' && github.ref == 'refs/heads/validate/android-pdv-024'
+@@ -144,6 +144,15 @@ jobs:
+               for counts in re.findall(r'(?m)^\s*(?:OK \(\d+ tests?\)|Tests run: \d+,\s+Failures: \d+)\s*$',data):print(name+': '+counts.strip())
+               for method,cls,line in re.findall(r'(?ms)^\d+\) ([\w]{1,100})\(cam\.monitoria\.agent\.(\w+)\).*?\(\w+\.kt:(\d+)\)',data):
+                   if cls in classes:print(f'::notice::{name}: failed {cls}.{method}, line {line}')
++              gates={'outage_observed','safe_rest','backoff','alive_in_rest','two_heartbeats',
++                     'probe_spacing','first_probe_keeps_media_closed','guard_online','lease_and_queue_ready',
++                     'no_media_or_upload','alive_after_recovery','service_stopped'}
++              for block in re.split(r'(?m)^\d+\) ',data):
++                  if not block.startswith('pdvLinkLossPausesMediaAndRecoversWithoutManualStart(cam.monitoria.agent.VideoServiceSafetyTest)'):
++                      continue
++                  match=re.search(r'(?m)^\s*(?:java\.lang\.AssertionError|junit\.framework\.AssertionFailedError):\s*PDV_LINK_GATE=([a-z_]+)\b',block)
++                  gate=match[1] if match and match[1] in gates else 'unclassified'
++                  print('::notice::PDV link recovery failed gate='+gate)
+           PY
+       - name: Conventional channel APK builds, unit regression and lint
+         if: success()
