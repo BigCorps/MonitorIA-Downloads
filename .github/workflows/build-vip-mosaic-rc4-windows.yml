@@ -95,7 +95,21 @@ jobs:
               $env:MONITORIA_VIP_TEST_FFMPEG = Join-Path $work 'payload/tools/ffmpeg.exe'
               $env:MONITORIA_VIP_TEST_FFPROBE = Join-Path $work 'payload/tools/ffprobe.exe'
               Write-Output 'VIP_RC1 phase=windows_tests'
-              node --import tsx --test test/agent-vip-mosaic-evidence.test.ts test/vip-mosaic-fixed-capture.test.ts test/vip-mosaic-verified-capture.test.ts
+              node --import tsx --test test/agent-vip-mosaic.test.ts test/agent-vip-mosaic-evidence.test.ts test/vip-mosaic-fixed-capture.test.ts test/vip-mosaic-verified-capture.test.ts test/vip-mosaic-diagnostics.test.ts
+              Write-Output 'VIP_RC1 phase=unsigned_upgrade_package'
+              $iscc = @("${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe", "$env:ProgramFiles/Inno Setup 6/ISCC.exe") |
+                Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+              if (!$iscc) { throw 'Inno Setup 6 missing.' }
+              $upgrade = Join-Path $work unsigned-validation
+              New-Item -ItemType Directory -Path $upgrade | Out-Null
+              & $iscc "/DVipPayload=$(Join-Path $work payload)" "/DVipOutput=$upgrade" installer/monitoria-vip-mosaic.iss
+              $setup = Join-Path $upgrade 'MonitorIA-VIP-Setup.exe'
+              if (!(Test-Path -LiteralPath $setup -PathType Leaf)) { throw 'Unsigned validation installer missing.' }
+              $unsigned = Join-Path $upgrade 'MonitorIA-VIP-Setup-UNSIGNED.exe'
+              Move-Item -LiteralPath $setup -Destination $unsigned
+              if ((Get-AuthenticodeSignature -LiteralPath $unsigned).Status -ne 'NotSigned') { throw 'Unexpected unsigned installer signature state.' }
+              (Get-FileHash -Algorithm SHA256 -LiteralPath $unsigned).Hash.ToLowerInvariant() |
+                Set-Content -LiteralPath (Join-Path $upgrade 'SHA256.txt') -Encoding ascii
             } *> $log
           } catch {
             $failure = $_
@@ -142,7 +156,7 @@ jobs:
           } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $work transfer.json)
           $zip = Join-Path $env:RUNNER_TEMP vip-transfer.zip
           try {
-            Compress-Archive -LiteralPath @((Join-Path $work payload), (Join-Path $work dependencies), (Join-Path $work transfer.json)) -DestinationPath $zip
+            Compress-Archive -LiteralPath @((Join-Path $work payload), (Join-Path $work dependencies), (Join-Path $work unsigned-validation), (Join-Path $work transfer.json)) -DestinationPath $zip
             if (!(Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'Archive missing.' }
           } catch {
             $code = '0x{0:X8}' -f $_.Exception.HResult
