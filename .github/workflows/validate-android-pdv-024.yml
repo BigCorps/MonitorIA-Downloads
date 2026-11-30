@@ -141,23 +141,7 @@ jobs:
               path=root/(name+'.txt')
               if not path.is_file():continue
               data=path.read_text(errors='replace')
-              for counts in re.findall(r'(?m)^\s*(?:OK \(\d+ tests?\)|Tests run: \d+,\s+Failures: \d+)\s*
-        working-directory: private-src/android-agent
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          log="$RUNNER_TEMP/conventional-private.log"
-          trap 'rm -f "$log"' EXIT
-          if ! bash gradlew --no-daemon -PmonitoriaAndroidChannel=conventional --console=plain :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug >"$log" 2>&1; then
-            echo "::error::Conventional regression gate failed. No private logs published."
-            exit 1
-          fi
-          echo 'Passed: conventional debug and release APK builds, unit tests and lint'
-      - name: Remove private checkout and local build outputs
-        if: always()
-        run: rm -rf private-src "$RUNNER_TEMP/pdv024-instrumented.log"
-,data):print(name+': '+counts.strip())
+              for counts in re.findall(r'(?m)^\s*(?:OK \(\d+ tests?\)|Tests run: \d+,\s+Failures: \d+)\s*$',data):print(name+': '+counts.strip())
               for method,cls,line in re.findall(r'(?ms)^\d+\) ([\w]{1,100})\(cam\.monitoria\.agent\.(\w+)\).*?\(\w+\.kt:(\d+)\)',data):
                   if cls in classes:print(f'::notice::{name}: failed {cls}.{method}, line {line}')
               gates={'outage_observed','safe_rest','backoff','alive_in_rest','two_heartbeats',
