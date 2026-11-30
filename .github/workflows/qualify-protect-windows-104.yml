@@ -1,0 +1,126 @@
+name: Protect 1.0.4 Windows qualification
+
+on:
+  push:
+    branches: [ci/protect-windows-100]
+    paths: ['.github/workflows/qualify-protect-windows-104.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: protect-windows-104-qualification
+  cancel-in-progress: false
+
+env:
+  MONITORIA_SOURCE_SHA: 540537b31172bc4ace98061650689b5ad7daf806
+  PROTECT_API: https://monitoria.cam/api/protect/installation
+
+jobs:
+  windows:
+    if: github.repository == 'BigCorps/MonitorIA-Downloads'
+    runs-on: windows-2022
+    timeout-minutes: 24
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Verify required bindings and detect signing availability
+        env:
+          PROTECT_QA_ARTIFACT_KEY: ${{ secrets.PROTECT_QA_ARTIFACT_KEY }}
+          MONITORIA_PRIVATE_SOURCE_TOKEN: ${{ secrets.MONITORIA_PRIVATE_SOURCE_TOKEN }}
+          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+          ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
+          ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($binding in 'PROTECT_QA_ARTIFACT_KEY','MONITORIA_PRIVATE_SOURCE_TOKEN') {
+            if (-not [Environment]::GetEnvironmentVariable($binding)) { throw "Missing binding: $binding" }
+          }
+          foreach ($binding in 'ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_CREDENTIAL_ID','ESIGNER_TOTP_SECRET') {
+            if ([Environment]::GetEnvironmentVariable($binding)) { Write-Host "Available signing binding: $binding" }
+            else { Write-Host "Signing binding unavailable here: $binding" }
+          }
+
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          repository: BigCorps/MonitorIA
+          ref: ${{ env.MONITORIA_SOURCE_SHA }}
+          token: ${{ secrets.MONITORIA_PRIVATE_SOURCE_TOKEN }}
+          path: private-src
+          persist-credentials: false
+          show-progress: false
+
+      - name: Build and validate the qualified candidate under native PowerShell 5.1
+        working-directory: private-src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'protect-qa.log'
+          if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.ToString() -notlike '5.1.*') { throw 'Native Windows PowerShell 5.1 is required.' }
+          if ((git rev-parse HEAD).Trim() -cne $env:MONITORIA_SOURCE_SHA) { throw 'Wrong source revision.' }
+          $env:PROTECT_CANDIDATE = Join-Path $env:RUNNER_TEMP 'MonitorIA-Protect-1.0.4-Setup.exe'
+          $env:PROTECT_PREVIOUS = Join-Path $env:RUNNER_TEMP 'MonitorIA-Protect-1.0.3-Reference.exe'
+          $old = 'https://github.com/BigCorps/MonitorIA-Downloads/releases/download/protect-windows-1.0.3-homologacao/MonitorIA-Protect-1.0.3-Setup.exe'
+          Invoke-WebRequest -Uri $old -UseBasicParsing -OutFile $env:PROTECT_PREVIOUS
+          if ((Get-FileHash $env:PROTECT_PREVIOUS -Algorithm SHA256).Hash -ine 'b365030d904c58f5c201a897dfd93318c2c9b23b0c3e71440d87021f93bd6490') { throw 'The upgrade fixture differs from the approved 1.0.3 package.' }
+          choco install nsis -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed.' }
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          $stage = 'compile'
+          try {
+            & $compiler /V2 "/DOUTPUT=$env:PROTECT_CANDIDATE" "/DPROTECT_COMMERCIAL_API=$env:PROTECT_API" protect/pilot/Setup.nsi *> $log
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $env:PROTECT_CANDIDATE)) { throw 'Compilation failed.' }
+            $stage = 'installed qualification'
+            & ./protect/pilot/qa/Test-WindowsCommercialPairing.ps1 -Setup $env:PROTECT_CANDIDATE -ExpectedApi $env:PROTECT_API -PreviousCommercialSetup $env:PROTECT_PREVIOUS *>> $log
+          } catch {
+            $_ | Out-String | Add-Content -LiteralPath $log
+            $_.ScriptStackTrace | Add-Content -LiteralPath $log
+            $exception = $_.Exception.GetBaseException().GetType().Name
+            Write-Host "QA stage: $stage. Exception type: $exception."
+            $allowed = @('Protect.ps1','PilotUI.ps1','Prompts.ps1','Inventory.ps1','State.ps1','Test-WindowsCommercialPairing.ps1','Test-Batch.ps1','Test-State.ps1','Test-Inventory.ps1','Test-Presence.ps1','Presence.ps1','Test-Commercial.ps1')
+            foreach ($match in [regex]::Matches([string]$_.ScriptStackTrace, '(?i)\b([A-Za-z0-9_-]+\.ps1): line ([0-9]+)')) {
+              if ($match.Groups[1].Value -in $allowed) { Write-Host ("QA source: " + $match.Groups[1].Value + " line " + $match.Groups[2].Value) }
+            }
+            throw 'Protect qualification failed. Refer to the encrypted diagnostics.'
+          }
+          Get-FileHash -LiteralPath $env:PROTECT_CANDIDATE -Algorithm SHA256 | Select-Object -ExpandProperty Hash
+
+      - name: Preserve the qualified candidate and its source fingerprint
+        shell: bash
+        env:
+          PROTECT_QA_ARTIFACT_KEY: ${{ secrets.PROTECT_QA_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          cd "$(cygpath -u "$RUNNER_TEMP")"
+          sha256sum MonitorIA-Protect-1.0.4-Setup.exe > candidate.sha256
+          printf '%s\n' "$MONITORIA_SOURCE_SHA" > source.sha
+          printf '%s\n' "$PROTECT_API" > endpoint.txt
+          tar -czf - MonitorIA-Protect-1.0.4-Setup.exe candidate.sha256 source.sha endpoint.txt | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:PROTECT_QA_ARTIFACT_KEY -out protect-1.0.4-qualified.tar.gz.enc
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: protect-1.0.4-qualified
+          path: ${{ runner.temp }}/protect-1.0.4-qualified.tar.gz.enc
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Encrypt qualification diagnostics on failure
+        if: failure()
+        shell: bash
+        env:
+          PROTECT_QA_ARTIFACT_KEY: ${{ secrets.PROTECT_QA_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          cd "$(cygpath -u "$RUNNER_TEMP")"
+          if [[ -f protect-qa.log && -n "$PROTECT_QA_ARTIFACT_KEY" ]]; then
+            openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:PROTECT_QA_ARTIFACT_KEY -in protect-qa.log -out protect-1.0.4-diagnostics.log.enc
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: protect-1.0.4-diagnostics
+          path: ${{ runner.temp }}/protect-1.0.4-diagnostics.log.enc
+          retention-days: 5
+          if-no-files-found: ignore
