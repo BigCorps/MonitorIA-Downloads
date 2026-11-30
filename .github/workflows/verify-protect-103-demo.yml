@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           repository: BigCorps/MonitorIA
-          ref: 8746c1c588d9853c1555b6730203b93322bf9e13
+          ref: 24e84a3f0ee9d141fac475e2de818c3415f49c0b
           token: ${{ secrets.MONITORIA_PRIVATE_SOURCE_TOKEN }}
           path: private-src
           persist-credentials: false
