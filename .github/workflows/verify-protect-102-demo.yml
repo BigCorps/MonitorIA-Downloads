@@ -1,0 +1,35 @@
+name: Verify Protect 1.0.2 demonstration lifecycle on Windows
+on:
+  push:
+    branches: [ci/protect-windows-100]
+    paths: ['.github/workflows/verify-protect-102-demo.yml']
+permissions:
+  contents: read
+jobs:
+  demo:
+    if: github.repository == 'BigCorps/MonitorIA-Downloads'
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          repository: BigCorps/MonitorIA
+          ref: 70ba5cf13e47dbcc5fd77a070df912c0bbbd5a89
+          token: ${{ secrets.MONITORIA_PRIVATE_SOURCE_TOKEN }}
+          path: private-src
+          persist-credentials: false
+      - name: Exercise actual demo script with an isolated LAN and HTTP fixture
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.ToString() -notlike '5.1.*') { throw 'Native Windows PowerShell 5.1 is required.' }
+          try {
+            & ./tests/protect-102-demo-fixture.ps1 -Source (Join-Path $PWD 'private-src/protect/pilot') *> (Join-Path $env:RUNNER_TEMP 'demo.log')
+            Write-Host 'Two devices, lost start response, voluntary cancellation and technical interruption passed.'
+          } catch {
+            Write-Host ("Demo fixture failure type: " + $_.Exception.GetType().Name + " line " + $_.InvocationInfo.ScriptLineNumber)
+            throw 'Demo lifecycle qualification failed.'
+          }
