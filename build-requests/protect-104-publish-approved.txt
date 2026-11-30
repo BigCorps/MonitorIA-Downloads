@@ -1,0 +1,1 @@
+publish-approved protect-windows-1.0.4-homologacao 7548cf4c8243a4153925353746eec2d8ed284f14e49ccb2c494d1ec80288fcbe

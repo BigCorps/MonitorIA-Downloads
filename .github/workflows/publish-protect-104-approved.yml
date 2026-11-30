@@ -1,0 +1,75 @@
+name: Publish approved MonitorIA Protect 1.0.4
+
+on:
+  push:
+    branches: [ci/protect-windows-100]
+    paths: [build-requests/protect-104-publish-approved.txt]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: protect-104-approved-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'BigCorps/MonitorIA-Downloads' && github.actor == 'BigCorps'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: BigCorps/MonitorIA-Downloads
+      RELEASE_TAG: protect-windows-1.0.4-homologacao
+      RELEASE_COMMIT: 8e3db6fa9eecbba573b04a5904bd2bb9ba8fdbd2
+      RECOVERY_RUN: '46495644736'
+      RECOVERY_COMMIT: 43fc6843e3840c6401c14d8623ba72e049d0f9c0
+      FILE_NAME: MonitorIA-Protect-1.0.4-Setup.exe
+      FILE_SHA: 7548cf4c8243a4153925353746eec2d8ed284f14e49ccb2c494d1ec80288fcbe
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+
+      - name: Verify the approved run and the draft bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fxq "publish-approved $RELEASE_TAG $FILE_SHA" build-requests/protect-104-publish-approved.txt
+          gh api "repos/$GH_REPO/actions/runs/$RECOVERY_RUN" | jq -e --arg head "$RECOVERY_COMMIT" '
+            .conclusion == "success" and .head_sha == $head
+            and .path == ".github/workflows/recover-protect-104-signed.yml"' >/dev/null
+          RELEASE_ID="$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" | jq -er --arg tag "$RELEASE_TAG" --arg target "$RELEASE_COMMIT" '
+            [ .[][] | select(.tag_name == $tag and .target_commitish == $target and .prerelease == true) ]
+            | if length == 1 then .[0].id else error("Expected exactly one pinned release") end')"
+          echo "RELEASE_ID=$RELEASE_ID" >> "$GITHUB_ENV"
+          cd "$(mktemp -d)"
+          gh api "repos/$GH_REPO/releases/$RELEASE_ID" > release.json
+          jq -e --arg tag "$RELEASE_TAG" --arg target "$RELEASE_COMMIT" '
+            (.draft | type == "boolean") and .prerelease == true and .tag_name == $tag and .target_commitish == $target' release.json >/dev/null
+          file_id="$(jq -er --arg name "$FILE_NAME" --arg digest "sha256:$FILE_SHA" '
+            [.assets[] | select(.name == $name and .digest == $digest and .state == "uploaded")] | if length == 1 then .[0].id else error("installer mismatch") end' release.json)"
+          manifest_id="$(jq -er '
+            [.assets[] | select(.name == "SHA256SUMS.txt" and .state == "uploaded")] | if length == 1 then .[0].id else error("manifest mismatch") end' release.json)"
+          gh api "repos/$GH_REPO/releases/assets/$file_id" -H 'Accept: application/octet-stream' > "$FILE_NAME"
+          gh api "repos/$GH_REPO/releases/assets/$manifest_id" -H 'Accept: application/octet-stream' > SHA256SUMS.txt
+          tr -d '\r' < SHA256SUMS.txt | grep -Fxq "$FILE_SHA  $FILE_NAME"
+          printf '%s  %s\n' "$FILE_SHA" "$FILE_NAME" | sha256sum --check
+          printf 'PROTECT_DRAFT=%s\nFILE_ID=%s\n' "$(jq -r '.draft' release.json)" "$file_id" >> "$GITHUB_ENV"
+
+      - name: Publish the exact draft as a prerelease and verify the anonymous download
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$PROTECT_DRAFT" == true ]]; then
+            gh api --method PATCH "repos/$GH_REPO/releases/$RELEASE_ID" -F draft=false -F prerelease=true               -f tag_name="$RELEASE_TAG" -f make_latest=false -f name='MonitorIA Protect 1.0.4 — homologação'               -f body='Instalador Windows assinado para homologação. A contratação na MonitorIA permanece restrita às contas autorizadas.' >/dev/null
+          fi
+          gh api "repos/$GH_REPO/releases/$RELEASE_ID" | jq -e --arg digest "sha256:$FILE_SHA" --argjson asset "$FILE_ID" '
+            .draft == false and .prerelease == true and any(.assets[]; .id == $asset and .digest == $digest)' >/dev/null
+          cd "$(mktemp -d)"
+          link="https://github.com/$GH_REPO/releases/download/$RELEASE_TAG/$FILE_NAME"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 4 --retry-all-errors --max-time 40 --output "$FILE_NAME" "$link"
+          printf '%s  %s\n' "$FILE_SHA" "$FILE_NAME" | sha256sum --check
+          printf '%s\n' "$link"
