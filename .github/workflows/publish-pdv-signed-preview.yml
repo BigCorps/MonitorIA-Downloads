@@ -1,0 +1,77 @@
+name: Publish verified signed PDV preview
+on:
+  push:
+    branches: [main]
+    paths: ['release-requests/pdv-fd2fc005a231.txt']
+permissions:
+  contents: write
+concurrency:
+  group: publish-pdv-fd2fc005a231
+  cancel-in-progress: false
+jobs:
+  distribute:
+    if: github.repository == 'BigCorps/MonitorIA-Downloads' && github.event.repository.private == false && github.actor == 'BigCorps' && github.triggering_actor == 'BigCorps'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - name: Verify one-time owner request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          request=release-requests/pdv-fd2fc005a231.txt
+          gh api "repos/BigCorps/MonitorIA-Downloads/commits/$GITHUB_SHA" | jq -e --arg p "$request" '[.files[] | select(.filename==$p and .status=="added")] | length==1' >/dev/null
+          grep -Fxq 'publish-signed-pdv fd2fc005a231 474098189' "$request"
+      - name: Verify exact signed manifest and publish only the existing preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=BigCorps/MonitorIA-Downloads
+          tag=windows-pdv-v1.0.9-rc-fd2fc005a231
+          source=fd2fc005a23112913d098dbf1f37d1c9e08a4ec3
+          installer=MonitorIA-Agent-PDV-Pilot-Setup.exe
+          EXPECTED_FINGERPRINT=2e0c9b2eb9fce9cdc29e278f7f519d48d517fff7140d80c9a8cb649226574eff
+          draft=$(gh api --method GET "repos/$repo/releases" -f per_page=100 --paginate --jq ".[] | select(.tag_name == \"$tag\")")
+          jq -e --arg tag "$tag" '.tag_name==$tag and .draft==true and .prerelease==true and .published_at==null and (.assets|length)==5' <<< "$draft" >/dev/null
+          id=$(jq -er '.id|numbers' <<< "$draft")
+          [[ "$id" == 474098189 ]]
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          cd "$dir"
+          for file in "$installer" RELEASE-MANIFEST.json SHA256SUMS.txt SHA256SUMS.sig RELEASE-PUBLIC-KEY.pem; do
+            asset=$(jq -ce --arg name "$file" '[.assets[]|select(.name==$name and .state=="uploaded")]|if length==1 then first else error("invalid asset") end' <<< "$draft")
+            aid=$(jq -er '.id|numbers' <<< "$asset")
+            digest=$(jq -er '.digest|select(test("^sha256:[0-9a-f]{64}$"))' <<< "$asset")
+            gh api "repos/$repo/releases/assets/$aid" -H 'Accept: application/octet-stream' > "$file"
+            [[ "sha256:$(sha256sum "$file"|cut -d' ' -f1)" == "$digest" ]]
+          done
+          [[ "$(openssl pkey -pubin -in RELEASE-PUBLIC-KEY.pem -outform DER | sha256sum | cut -d' ' -f1)" == "$EXPECTED_FINGERPRINT" ]]
+          openssl pkeyutl -verify -rawin -pubin -inkey RELEASE-PUBLIC-KEY.pem -in SHA256SUMS.txt -sigfile SHA256SUMS.sig
+          hash=$(sha256sum "$installer" | cut -d' ' -f1)
+          mhash=$(sha256sum RELEASE-MANIFEST.json | cut -d' ' -f1)
+          [[ "$hash" == 63037d2d6c73cd5c24c0e01e06a16c4f8c8b7eb5011d3054d7ee15c04e85daf1 ]]
+          [[ "$mhash" == c4481f037ef3a15aefd50d0b1c54d61b914014e6e0ddcd1ad68da87c4bab9c6d ]]
+          # GNU sha256sum on Windows can use "*" binary-mode markers instead
+          # of spaces. Validate names/hashes, not platform-specific formatting.
+          awk -v i="$installer" -v h="$hash" -v m="$mhash" '
+            {sub(/\r$/, ""); sub(/^\*/, "", $2)}
+            NF!=2 {bad=1}
+            $2==i && $1==h {a++}
+            $2=="RELEASE-MANIFEST.json" && $1==m {b++}
+            END {exit !(NR==2 && !bad && a==1 && b==1)}
+          ' SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
+          echo 'Signed checksum contents verified'
+          jq -e --arg source "$source" --arg hash "$hash" --arg key "$EXPECTED_FINGERPRINT" '.sourceCommit==$source and .sha256==$hash and .channel=="windows-247-pdv" and .version=="1.0.9" and .manifestSigningKeySha256==$key and .physicalValidation=="pending"' RELEASE-MANIFEST.json >/dev/null
+          echo 'Manifest source and installer digest verified'
+          # Separate prerelease; never mark latest or change any existing default installer.
+          gh api --method PATCH "repos/$repo/releases/$id" -F draft=false -F prerelease=true -f make_latest=false >/dev/null
+          gh api "repos/$repo/releases/$id" | jq -e --arg tag "$tag" '.tag_name==$tag and .draft==false and .prerelease==true and .published_at!=null' >/dev/null
+          url="https://github.com/$repo/releases/download/$tag/$installer"
+          curl --disable -fsSL --retry 3 --max-time 120 "$url" -o public-check.exe
+          [[ "$(sha256sum public-check.exe|cut -d' ' -f1)" == "$hash" ]]
+          printf 'Pilot download verified: %s\nSHA256: %s\n' "$url" "$hash"
