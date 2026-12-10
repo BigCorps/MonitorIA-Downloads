@@ -1,0 +1,96 @@
+name: MonitorIA Cloud PDV Linux - homologation
+on:
+  workflow_dispatch:
+    inputs:
+      stage_signed_draft:
+        description: "Stage signed binary in a restricted draft (requires existing signing bindings)"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: monitoria-cloud-pdv-linux-homologation
+  cancel-in-progress: false
+env:
+  MONITORIA_SOURCE_SHA: 2a652e07471dcab4c87c643e3c89048c12c77f40
+jobs:
+  linux:
+    if: github.repository == 'BigCorps/MonitorIA-Downloads' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Verify read-only source access
+        env:
+          GH_TOKEN: ${{ secrets.MONITORIA_PRIVATE_SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "Missing source access binding"; exit 1; }
+          test "$(gh api repos/BigCorps/MonitorIA --jq .private 2>/dev/null)" = true || { echo "Private source access failed"; exit 1; }
+      - name: Checkout fixed private source
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          repository: BigCorps/MonitorIA
+          ref: ${{ env.MONITORIA_SOURCE_SHA }}
+          token: ${{ secrets.MONITORIA_PRIVATE_SOURCE_TOKEN }}
+          path: private-src
+          persist-credentials: false
+          fetch-depth: 1
+          show-progress: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify source and install locked dependencies
+        working-directory: private-src
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$MONITORIA_SOURCE_SHA"
+          npm ci > "$RUNNER_TEMP/cloud-pdv-install.log" 2>&1 || { echo "Dependency installation failed; private log not published"; exit 1; }
+      - name: Validate worker and Linux compile
+        working-directory: private-src
+        run: |
+          set -euo pipefail
+          npx tsc --noEmit -p agent/tsconfig.json > "$RUNNER_TEMP/cloud-pdv-types.log" 2>&1 || { echo "Agent typecheck failed"; exit 1; }
+          node --import tsx --test test/agent-pdv-sale-clip-worker.test.ts test/agent-pdv-pilot-package.test.ts test/pdv-sale-clip-plan.test.ts test/pdv-sale-clip-security.test.ts > "$RUNNER_TEMP/cloud-pdv-tests.log" 2>&1 || { echo "PDV tests failed"; exit 1; }
+          grep -E '^# (tests|pass|fail) [0-9]+$' "$RUNNER_TEMP/cloud-pdv-tests.log"
+          cd agent
+          npm exec --yes --package=bun@1.3.14 -- bun build ./src/index-v106-pdv-pilot.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target=bun-linux-x64-baseline --outfile ./dist/monitoria-agent > "$RUNNER_TEMP/cloud-pdv-compile.log" 2>&1 || { echo "Linux compilation failed"; exit 1; }
+          chmod +x ./dist/monitoria-agent
+          ./dist/monitoria-agent self-test > "$RUNNER_TEMP/cloud-pdv-selftest.log" 2>&1 || { echo "Native self-test failed"; exit 1; }
+          ./dist/monitoria-agent pdv-pilot-info > "$RUNNER_TEMP/cloud-pdv-info.json"
+          grep -q '"receiptVideoEnabled":true' "$RUNNER_TEMP/cloud-pdv-info.json"
+          echo "Linux binary and self-test passed; no installation performed."
+          sha256sum ./dist/monitoria-agent
+      - name: Stage signed draft only if explicitly selected
+        if: inputs.stage_signed_draft
+        env:
+          SIGNING_KEY: ${{ secrets.MONITORIA_AGENT_RELEASE_SIGNING_KEY_B64 }}
+          FINGERPRINT: ${{ vars.MONITORIA_AGENT_RELEASE_KEY_SHA256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -n "$SIGNING_KEY" && test -n "$FINGERPRINT" || { echo "Missing existing signing bindings; no binary distributed"; exit 1; }
+          umask 077
+          KEY="$(mktemp)"
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s' "$SIGNING_KEY" | base64 --decode > "$KEY"
+          openssl pkey -in "$KEY" -pubout -outform DER > "$RUNNER_TEMP/cloud-pdv.spki"
+          test "$(sha256sum "$RUNNER_TEMP/cloud-pdv.spki" | cut -d' ' -f1)" = "$FINGERPRINT"
+          mkdir -p "$RUNNER_TEMP/cloud-pdv-release"
+          cd "$RUNNER_TEMP/cloud-pdv-release"
+          cp "$GITHUB_WORKSPACE/private-src/agent/dist/monitoria-agent" .
+          printf '%s\n' "$MONITORIA_SOURCE_SHA" > SOURCE-COMMIT.txt
+          sha256sum monitoria-agent SOURCE-COMMIT.txt > SHA256SUMS.txt
+          openssl pkey -in "$KEY" -pubout -out RELEASE-PUBLIC-KEY.pem
+          openssl pkeyutl -sign -rawin -inkey "$KEY" -in SHA256SUMS.txt -out SHA256SUMS.sig
+          openssl pkeyutl -verify -rawin -pubin -inkey RELEASE-PUBLIC-KEY.pem -in SHA256SUMS.txt -sigfile SHA256SUMS.sig
+          TAG="cloud-pdv-linux-draft-${MONITORIA_SOURCE_SHA:0:12}"
+          if gh release view "$TAG" --repo BigCorps/MonitorIA-Downloads >/dev/null 2>&1; then echo "Draft tag already exists; refusing overwrite"; exit 1; fi
+          gh release create "$TAG" monitoria-agent SOURCE-COMMIT.txt SHA256SUMS.txt SHA256SUMS.sig RELEASE-PUBLIC-KEY.pem --repo BigCorps/MonitorIA-Downloads --target main --draft --title "Cloud PDV Linux homologation draft" --notes "Restricted candidate. Not an official release. No installation or activation authorized by this build."
+          test "$(gh release view "$TAG" --repo BigCorps/MonitorIA-Downloads --json isDraft --jq .isDraft)" = true
+      - name: Remove private checkout and temporary logs
+        if: always()
+        run: |
+          rm -rf "$GITHUB_WORKSPACE/private-src" "$RUNNER_TEMP/cloud-pdv-release"
+          rm -f "$RUNNER_TEMP"/cloud-pdv-*.log "$RUNNER_TEMP/cloud-pdv-info.json" "$RUNNER_TEMP/cloud-pdv.spki"
