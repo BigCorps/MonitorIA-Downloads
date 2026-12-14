@@ -1,0 +1,57 @@
+name: Inference source consolidation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/validate-inference-main-consolidation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: inference-source-consolidation
+  cancel-in-progress: false
+env:
+  INFERENCE_SOURCE_SHA: cd0199cb9be6a101e1b2194eed4884dca8b48a8d
+jobs:
+  qualification:
+    if: github.repository == 'BigCorps/MonitorIA-Downloads' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify private read access
+        env:
+          GH_TOKEN: ${{ secrets.MONITORIA_PRIVATE_SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "Missing private source binding"; exit 1; }
+          test "$(gh api repos/BigCorps/MonitorIA-Inference --jq .private 2>/dev/null)" = true || { echo "Inference private source access unavailable"; exit 1; }
+      - name: Checkout pinned Inference source
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          repository: BigCorps/MonitorIA-Inference
+          ref: ${{ env.INFERENCE_SOURCE_SHA }}
+          token: ${{ secrets.MONITORIA_PRIVATE_SOURCE_TOKEN }}
+          path: private-src
+          persist-credentials: false
+          fetch-depth: 1
+          show-progress: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify source and run existing qualification
+        working-directory: private-src
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$INFERENCE_SOURCE_SHA"
+          python -m pip install -r requirements.txt > "$RUNNER_TEMP/inference-install.log" 2>&1 || { echo "Dependency installation failed"; exit 1; }
+          python -m unittest discover -s tests -q > "$RUNNER_TEMP/inference-tests.log" 2>&1 || { echo "Unit suite failed; private output withheld"; exit 1; }
+          grep -E '^Ran [0-9]+ tests? in [0-9.]+s$|^OK( \(skipped=[0-9]+\))?$' "$RUNNER_TEMP/inference-tests.log"
+          npm exec --yes --package=typescript@5.9.3 -- tsc --noEmit --strict --target ES2022 --module NodeNext client/index.ts client/mosaic.ts client/agent-windows.ts client/luna-review.ts > "$RUNNER_TEMP/inference-types.log" 2>&1 || { echo "TypeScript qualification failed"; exit 1; }
+          echo "Inference source qualification passed; no deployment, no release, no live camera access."
+      - name: Remove private checkout and logs
+        if: always()
+        run: |
+          rm -rf "$GITHUB_WORKSPACE/private-src"
+          rm -f "$RUNNER_TEMP"/inference-*.log
