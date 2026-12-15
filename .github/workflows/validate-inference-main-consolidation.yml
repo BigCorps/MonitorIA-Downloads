@@ -12,7 +12,8 @@ concurrency:
 env:
   INFERENCE_SOURCE_SHA: ce8384d754f9181c60e905eeeb13343c714e6187
   # Companion Agent/backend baseline; source stays in the private repository.
-  MONITORIA_SOURCE_SHA: 0e63bcbe6b897153c359a09d8d2940b9369d2c0e
+  MONITORIA_SOURCE_SHA: bb03c6c82336cf5fe37a03b1ca89ae84831dbc85
+  EVIDENCE_MINIMUM_SHA: 5a4e81542c13c506fb8a7e03f662192f91c37017
   SYNDATA_MINIMUM_SHA: 426171a6bc28974172364e526858d899a1f570ee
 jobs:
   qualification:
@@ -61,7 +62,7 @@ jobs:
   fiscal-regression:
     if: github.repository == 'BigCorps/MonitorIA-Downloads' && github.event.repository.private == false && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - name: Verify private read access and required source ancestry
         env:
@@ -72,6 +73,8 @@ jobs:
           test "$(gh api repos/BigCorps/MonitorIA --jq .private 2>/dev/null)" = true || { echo "MonitorIA private source access unavailable"; exit 1; }
           status="$(gh api "repos/BigCorps/MonitorIA/compare/$SYNDATA_MINIMUM_SHA...$MONITORIA_SOURCE_SHA" --jq .status 2>/dev/null)"
           [[ "$status" == ahead || "$status" == identical ]] || { echo "Required fiscal source baseline not present"; exit 1; }
+          evidence="$(gh api "repos/BigCorps/MonitorIA/compare/$EVIDENCE_MINIMUM_SHA...$MONITORIA_SOURCE_SHA" --jq .status 2>/dev/null)"
+          [[ "$evidence" == ahead || "$evidence" == identical ]] || { echo "Required evidence source baseline not present"; exit 1; }
       - name: Checkout pinned private fiscal source
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
@@ -94,6 +97,19 @@ jobs:
           python -B -m unittest test_syndata_hotfix_302 test_syndata test_module > "$RUNNER_TEMP/fiscal-regression.log" 2>&1 || { echo "Fiscal regression failed; private output withheld"; exit 1; }
           grep -E '^Ran [0-9]+ tests? in [0-9.]+s$|^OK( \(skipped=[0-9]+\))?$' "$RUNNER_TEMP/fiscal-regression.log"
           echo "Targeted fiscal regression passed; native upgrade and package validation still required."
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify evidence preservation regressions
+        working-directory: private-fiscal
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts > "$RUNNER_TEMP/evidence-install.log" 2>&1 || { echo "Dependency installation failed; private log withheld"; exit 1; }
+          node --import tsx --test test/agent-pdv-sale-clip-worker.test.ts test/pdv-uploaded-video-recovery.test.ts test/agent-0103-timeline-segment-timing.test.ts test/agent-integration-timeline-activity.test.ts > "$RUNNER_TEMP/evidence-regression.log" 2>&1 || { echo "Evidence regression failed; private log withheld"; exit 1; }
+          grep -E '^# (tests|pass|fail|skipped) [0-9]+
+          rm -f "$RUNNER_TEMP/fiscal-regression.log" "$RUNNER_TEMP/evidence-install.log" "$RUNNER_TEMP/evidence-regression.log"
+ "$RUNNER_TEMP/evidence-regression.log"
+          echo "Evidence regression passed; native FFmpeg and failure-injection qualification still required."
       - name: Remove private checkout and logs
         if: always()
         run: |
