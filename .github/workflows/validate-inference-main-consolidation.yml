@@ -106,12 +106,10 @@ jobs:
           set -euo pipefail
           npm ci --ignore-scripts > "$RUNNER_TEMP/evidence-install.log" 2>&1 || { echo "Dependency installation failed; private log withheld"; exit 1; }
           node --import tsx --test test/agent-pdv-sale-clip-worker.test.ts test/pdv-uploaded-video-recovery.test.ts test/agent-0103-timeline-segment-timing.test.ts test/agent-integration-timeline-activity.test.ts > "$RUNNER_TEMP/evidence-regression.log" 2>&1 || { echo "Evidence regression failed; private log withheld"; exit 1; }
-          grep -E '^# (tests|pass|fail|skipped) [0-9]+
-          rm -f "$RUNNER_TEMP/fiscal-regression.log" "$RUNNER_TEMP/evidence-install.log" "$RUNNER_TEMP/evidence-regression.log"
- "$RUNNER_TEMP/evidence-regression.log"
+          grep -E '^# (tests|pass|fail|skipped) [0-9]+$' "$RUNNER_TEMP/evidence-regression.log"
           echo "Evidence regression passed; native FFmpeg and failure-injection qualification still required."
       - name: Remove private checkout and logs
         if: always()
         run: |
           rm -rf "$GITHUB_WORKSPACE/private-fiscal"
-          rm -f "$RUNNER_TEMP/fiscal-regression.log"
+          rm -f "$RUNNER_TEMP/fiscal-regression.log" "$RUNNER_TEMP/evidence-install.log" "$RUNNER_TEMP/evidence-regression.log"
